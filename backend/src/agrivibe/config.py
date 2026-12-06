@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -60,3 +60,9 @@ class Settings(BaseSettings):
 
     # Lesson 3: the LLM-as-judge used by evals/ and post-deployment evaluation. Pin it; change it on purpose.
     judge_model: str = "openai:gpt-5.6-luna"
+
+    # Case 2: the most seconds one specialist may take. A slower one is stopped and reported as timed out,
+    # so one slow tool never makes the farmer wait. Must be more than 0 and at most 300.
+    specialist_timeout_s: float = Field(default=45, gt=0, le=300)
+    # Case 2: how many seconds a read-only FieldSat result is reused. 0 turns the cache off. At most one day.
+    tool_cache_ttl_s: float = Field(default=600, ge=0, le=86400)
