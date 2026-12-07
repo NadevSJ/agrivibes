@@ -111,6 +111,7 @@ def test_knowledge_question_returns_fieldoracle_citations(client, vector_store):
         "knowledge": {
             "summary": f"Claims close on 15 November 2026. [{first}]",
             "data": {"found": True, "citations": [first]},
+            "status": "ok",
         }
     }
 
@@ -128,9 +129,11 @@ def test_a_failing_specialist_does_not_end_the_chat(client, vector_store):
 
     body = chat(client, "Has it rained on my Minneriya field?")
 
-    assert body["answer"] == "The weather data is unavailable right now."
+    assert body["answer"].startswith("The weather data is unavailable right now.")
     assert body["findings"]["weather"]["summary"].startswith("This agent failed")
     assert body["findings"]["weather"]["data"] == {}
+    assert body["findings"]["weather"]["status"] == "failed"
+    assert body["missing"] == ["weather"]
 
 
 def test_follow_up_keeps_the_conversation(client, vector_store):
@@ -204,7 +207,11 @@ def test_a_new_message_clears_findings_but_keeps_requirements(client, vector_sto
     second = chat(client, "When is the first top dressing due?", thread_id=first["thread_id"])
 
     assert second["findings"] == {
-        "knowledge": {"summary": "The knowledge base does not cover this.", "data": {"found": False, "citations": []}}
+        "knowledge": {
+            "summary": "The knowledge base does not cover this.",
+            "data": {"found": False, "citations": []},
+            "status": "ok",
+        }
     }
     assert second["requirements"] == REQUIREMENTS
 

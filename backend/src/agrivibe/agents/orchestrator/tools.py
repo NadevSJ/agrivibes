@@ -41,12 +41,16 @@ def as_text(finding: Finding) -> str:
 
 def failed(error: Exception) -> Finding:
     """The finding for a specialist that raised, so one broken specialist does not end the whole answer."""
-    return Finding(summary=f"This agent failed and returned nothing ({error}).", data={})
+    return Finding(summary=f"This agent failed and returned nothing ({error}).", data={}, status="failed")
 
 
 def timed_out(timeout_s: float) -> Finding:
     """The finding for a specialist that was stopped at its time limit (Case 2)."""
-    return Finding(summary=f"This agent did not answer within {timeout_s:g} seconds, so it was stopped.", data={})
+    return Finding(
+        summary=f"This agent did not answer within {timeout_s:g} seconds, so it was stopped.",
+        data={},
+        status="timed_out",
+    )
 
 
 def save_finding(name: str, finding: Finding, runtime: ToolRuntime) -> Command:
@@ -114,12 +118,14 @@ def make_specialist_tools(
         """Runs the Weather or Farm Context Agent on the saved field and saves its report as a finding."""
         requirements = runtime.state.get("requirements")
         if not requirements:
-            finding = Finding(summary="No field is saved yet. Call save_requirements first.", data={})
+            finding = Finding(summary="No field is saved yet. Call save_requirements first.", data={}, status="failed")
             return save_finding(name, finding, runtime)
         try:
             result = await run(agent, brief(task, requirements), context=FieldContext(field_id=requirements["field_id"]))
             report = result["structured_response"]  # a FieldReport
-            finding = Finding(summary=report.summary, data=report.data or {})
+            # No data means FieldSat did not answer, even if the agent wrote a summary: the information is missing.
+            status = "ok" if report.data is not None else "failed"
+            finding = Finding(summary=report.summary, data=report.data or {}, status=status)
         except TimeoutError:
             logger.warning("%s timed out after %g s", agent.name, timeout_s)
             finding = timed_out(timeout_s)
@@ -173,6 +179,7 @@ def make_specialist_tools(
             finding = Finding(
                 summary=text if answer.found and text else "The knowledge base does not cover this.",
                 data={"found": answer.found, "citations": citations},
+                status="ok",  # "not found" is still an answer: the search worked
             )
         except TimeoutError:
             logger.warning("%s timed out after %g s", knowledge_agent.name, timeout_s)
@@ -184,7 +191,7 @@ def make_specialist_tools(
 
     # return_direct: the Advisory Agent's answer is the reply. The orchestrator does not reword it.
     @tool(parse_docstring=True, return_direct=True)
-    async def ask_advisory_agent(decision: str, runtime: ToolRuntime[FarmerContext, AgriVibeState]) -> str:
+    async def ask_advisory_agent(decision: str, runtime: ToolRuntime[FarmerContext, AgriVibeState]) -> str | Command:
         """Ask the Advisory Agent for the final recommendation on a decision, such as whether to spray or fertilise this week.
 
         Call it last and on its own, after the specialists the decision needs. It reads their findings
@@ -205,9 +212,11 @@ def make_specialist_tools(
             return result["messages"][-1].text
         except TimeoutError:
             logger.warning("%s timed out after %g s", advisory_agent.name, timeout_s)
-            return timed_out(timeout_s)["summary"]
+            finding = timed_out(timeout_s)
         except Exception as error:
             logger.exception("%s failed", advisory_agent.name)
-            return failed(error)["summary"]
+            finding = failed(error)
+        # Case 2: a finding, so the reply's missing list names the Advisory Agent. Its summary is the reply.
+        return save_finding("advisory", finding, runtime)
 
     return [ask_weather_agent, ask_farm_context_agent, ask_knowledge_agent, ask_advisory_agent]

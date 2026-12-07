@@ -1,6 +1,6 @@
 """Bodies for POST /chat."""
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -32,6 +32,10 @@ class Finding(BaseModel):
             "or ndvi_change_percentage. knowledge: found and citations. Empty if the specialist or its tool failed."
         )
     )
+    status: Literal["ok", "failed", "timed_out"] = Field(
+        description="ok if the specialist got its information; failed if it or its tool broke; timed_out if it was "
+        "stopped at SPECIALIST_TIMEOUT_S."
+    )
 
 
 class ChatResponse(BaseModel):
@@ -49,6 +53,11 @@ class ChatResponse(BaseModel):
     )
     findings: dict[str, Finding] = Field(
         description="What each specialist reported for this message, by name: weather, farm_context, knowledge."
+    )
+    missing: list[str] = Field(
+        default_factory=list,
+        description="Case 2: the specialists whose information is missing from this answer, because they failed or "
+        "timed out. Empty when every specialist that was asked worked.",
     )
     trace_id: str | None = Field(
         default=None, description="The Langfuse trace of this turn. Send it to POST /feedback. None without tracing."
