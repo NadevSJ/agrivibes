@@ -9,6 +9,28 @@ from agrivibe.core.tracing import Observability, run_config
 from agrivibe.models.chat import ChatResponse
 from agrivibe.service.answering import current_turn
 
+# Case 2: how the answer names each specialist's missing information.
+UNAVAILABLE = {
+    "weather": "the weather data",
+    "farm_context": "the satellite data",
+    "knowledge": "the document search",
+    "advisory": "the final recommendation",
+}
+
+
+def missing_from(findings: dict) -> list[str]:
+    """The specialists whose finding did not work, in a fixed order: anything but status ok."""
+    return sorted(name for name, finding in findings.items() if finding.get("status", "ok") != "ok")
+
+
+def with_missing_note(answer: str, missing: list[str]) -> str:
+    """Adds one standard line that names the missing information, so the farmer cannot overlook it."""
+    if not missing:
+        return answer
+    items = [UNAVAILABLE.get(name, name) for name in missing]
+    names = items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+    return f"{answer}\n\nNot available for this answer: {names}."
+
 
 def tools_called(messages: list[BaseMessage]) -> list[str]:
     """Lists the tools the orchestrator called, in order.
@@ -71,14 +93,17 @@ class ChatService:
         )
         if self.observability is not None and trace_id is not None:
             self.observability.record_events(trace_id, events)
+        findings = result.get("findings") or {}
+        missing = missing_from(findings)
         return ChatResponse(
             message=message,
             user_id=user_id,
             thread_id=thread_id,
-            answer=result["messages"][-1].text,
+            answer=with_missing_note(result["messages"][-1].text, missing),
             tools_called=tools_called(current_turn(result["messages"])),
             requirements=result.get("requirements"),
-            findings=result.get("findings") or {},
+            findings=findings,
+            missing=missing,
             trace_id=trace_id,
             guardrails=sorted({name for name, _ in events}),
         )

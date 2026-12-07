@@ -1,4 +1,5 @@
 from langchain.agents import create_agent
+from langchain.agents.middleware import ToolErrorMiddleware
 from langchain_core.language_models import BaseChatModel
 from langgraph.store.base import BaseStore
 from langgraph.types import Checkpointer
@@ -6,7 +7,14 @@ from langgraph.types import Checkpointer
 from agrivibe.agents.orchestrator.memory import AgriVibeState, FarmerContext, remember_the_farm
 from agrivibe.agents.orchestrator.prompts import SYSTEM_PROMPT
 from agrivibe.agents.orchestrator.tools import make_specialist_tools, save_requirements
+from agrivibe.core.guardrails import record
 from agrivibe.core.mcp import FieldSat, pick_tools
+
+
+def fieldsat_unavailable(error: Exception, request) -> str:
+    """Case 2: FieldSat stopped before list_fields ran. The orchestrator reads this, so the turn does not fail."""
+    record("tool_error", f"{request.tool_call['name']}: {type(error).__name__}")
+    return "FieldSat could not be reached, so fields cannot be looked up right now. Tell the farmer."
 
 
 def build_orchestrator(
@@ -54,7 +62,8 @@ def build_orchestrator(
         model,
         tools=tools,
         system_prompt=fieldsat.prompt(SYSTEM_PROMPT),
-        middleware=[*guardrails, remember_the_farm],
+        # The specialists catch their own errors (tools.py). list_fields is the orchestrator's own FieldSat call.
+        middleware=[*guardrails, ToolErrorMiddleware(fieldsat_unavailable, tools=["list_fields"]), remember_the_farm],
         state_schema=AgriVibeState,
         context_schema=FarmerContext,
         checkpointer=checkpointer,

@@ -1,10 +1,11 @@
-"""Case 2: dependable specialists. A time limit for each one, with settings that refuse bad values."""
+"""Case 2: dependable specialists. A time limit for each one, settings that refuse bad values, and a missing list."""
 
 import asyncio
 import time
 
 import pytest
 from langchain_core.messages import AIMessage
+from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 from pydantic import ValidationError
@@ -15,9 +16,10 @@ from agrivibe.agents.fieldoracle import build_fieldoracle_agent
 from agrivibe.agents.orchestrator import build_orchestrator
 from agrivibe.agents.weather import build_weather_agent
 from agrivibe.config import Settings
+from agrivibe.core.mcp import FieldSat
 from agrivibe.dependencies import get_chat_service
 from agrivibe.main import app
-from agrivibe.service.chatting import ChatService
+from agrivibe.service.chatting import ChatService, missing_from, with_missing_note
 from tests.fakes import ScriptedChatModel, load_fake_fieldsat
 from tests.test_chat import MINNERIYA, REQUIREMENTS, calls, chat
 
@@ -39,8 +41,20 @@ class SlowAgent:
         raise AssertionError("The time limit should have stopped this agent first.")
 
 
-def use_orchestrator(vector_store, timeout_s, weather_agent=None, farm_context_agent=None, **replies):
-    """Like test_chat.use_orchestrator, with a time limit, and slow agents in place of real ones."""
+class BrokenAgent:
+    """A specialist whose FieldSat call fails the way it does when the server stops in the middle of a question."""
+
+    def __init__(self, name: str):
+        self.name = name
+
+    async def ainvoke(self, *args, **kwargs):
+        raise RuntimeError("Client failed to connect: All connection attempts failed")
+
+
+def use_orchestrator(
+    vector_store, timeout_s, weather_agent=None, farm_context_agent=None, advisory_agent=None, **replies
+):
+    """Like test_chat.use_orchestrator, with a time limit, and slow or broken agents in place of real ones."""
     names = ["orchestrator", "weather", "farm_context", "knowledge", "advisory"]
     models = {name: ScriptedChatModel(replies=list(replies.get(name, []))) for name in names}
     fieldsat = asyncio.run(load_fake_fieldsat())
@@ -50,7 +64,7 @@ def use_orchestrator(vector_store, timeout_s, weather_agent=None, farm_context_a
         weather_agent or build_weather_agent(models["weather"], fieldsat),
         farm_context_agent or build_farm_context_agent(models["farm_context"], fieldsat),
         build_fieldoracle_agent(models["knowledge"], vector_store),
-        build_advisory_agent(models["advisory"]),
+        advisory_agent or build_advisory_agent(models["advisory"]),
         checkpointer=InMemorySaver(),
         store=InMemoryStore(),
         specialist_timeout_s=timeout_s,
@@ -120,11 +134,13 @@ def test_a_slow_specialist_times_out_and_the_answer_still_comes_back(client, vec
 
     assert time.monotonic() - started < 2  # stopped at the limit, not after 5 seconds
     assert slow.cancelled
-    assert body["answer"] == "The weather information is unavailable right now."
+    assert body["answer"].startswith("The weather information is unavailable right now.")
     assert body["findings"]["weather"] == {
         "summary": "This agent did not answer within 0.2 seconds, so it was stopped.",
         "data": {},
+        "status": "timed_out",
     }
+    assert body["missing"] == ["weather"]
 
 
 def test_one_slow_specialist_does_not_hold_up_the_other(client, vector_store):
@@ -154,6 +170,7 @@ def test_one_slow_specialist_does_not_hold_up_the_other(client, vector_store):
     assert body["findings"]["farm_context"]["summary"].startswith("This agent did not answer within 0.5 seconds")
     assert body["findings"]["weather"]["summary"] == "46 mm of rain expected in 48 hours."
     assert body["findings"]["weather"]["data"]["rainfall_forecast_next_48_hours_mm"] == 46.0
+    assert body["missing"] == ["farm_context"]
 
 
 def test_a_specialist_within_the_limit_is_not_affected(client, vector_store):
@@ -175,3 +192,161 @@ def test_a_specialist_within_the_limit_is_not_affected(client, vector_store):
 
     assert body["findings"]["weather"]["summary"] == "112 mm of rain in the last 7 days."
     assert body["findings"]["weather"]["data"]["rainfall_last_7_days_mm"] == 112.0
+
+
+# ---------- the missing list ----------
+
+
+def test_fieldsat_stopping_mid_question_is_named_in_missing(client, vector_store):
+    use_orchestrator(
+        vector_store,
+        timeout_s=5,
+        weather_agent=BrokenAgent("weather_agent"),
+        orchestrator=[
+            calls(("save_requirements", REQUIREMENTS)),
+            calls(
+                ("ask_farm_context_agent", {"task": "NDVI trend over 14 days"}),
+                ("ask_weather_agent", {"task": "Rain last week and next 48 hours"}),
+            ),
+            AIMessage(content="Your field got less green. The weather information is unavailable right now."),
+        ],
+        farm_context=[
+            calls(("get_satellite_analysis", {"field_id": MINNERIYA, "comparison_days": 14})),
+            AIMessage(content="NDVI fell 15.2% in 14 days."),
+        ],
+    )
+
+    response = client.post("/chat", json={"message": "Is my Minneriya field stressed?", "user_id": "farmer-001"})
+    body = response.json()
+
+    assert response.status_code == 200  # no crash
+    assert body["missing"] == ["weather"]
+    assert body["findings"]["weather"]["status"] == "failed"
+    assert body["findings"]["farm_context"]["status"] == "ok"
+    assert body["answer"].endswith("Not available for this answer: the weather data.")
+
+
+def test_a_failed_fieldsat_tool_is_named_in_missing(client, vector_store):
+    sat_fail = {**REQUIREMENTS, "field_id": "SL-PADDY-SAT-FAIL"}
+    use_orchestrator(
+        vector_store,
+        timeout_s=5,
+        orchestrator=[
+            calls(("save_requirements", sat_fail)),
+            calls(("ask_farm_context_agent", {"task": "NDVI trend over 14 days"})),
+            AIMessage(content="The satellite information is unavailable right now."),
+        ],
+        farm_context=[
+            calls(("get_satellite_analysis", {"field_id": "SL-PADDY-SAT-FAIL", "comparison_days": 14})),
+            AIMessage(content="The satellite source is unavailable."),
+        ],
+    )
+
+    body = chat(client, "Is field SL-PADDY-SAT-FAIL stressed?")
+
+    # The agent answered, but FieldSat did not: no data, so the information is missing.
+    assert body["findings"]["farm_context"]["status"] == "failed"
+    assert body["findings"]["farm_context"]["data"] == {}
+    assert body["missing"] == ["farm_context"]
+
+
+def test_when_every_specialist_works_missing_is_empty(client, vector_store):
+    use_orchestrator(
+        vector_store,
+        timeout_s=5,
+        orchestrator=[
+            calls(("save_requirements", REQUIREMENTS)),
+            calls(
+                ("ask_farm_context_agent", {"task": "NDVI trend over 14 days"}),
+                ("ask_weather_agent", {"task": "Rain last week and next 48 hours"}),
+            ),
+            AIMessage(content="Your field got less green in the last two weeks, and more heavy rain is coming."),
+        ],
+        farm_context=[
+            calls(("get_satellite_analysis", {"field_id": MINNERIYA, "comparison_days": 14})),
+            AIMessage(content="NDVI fell 15.2% in 14 days."),
+        ],
+        weather=[
+            calls(("get_weather_context", {"field_id": MINNERIYA})),
+            AIMessage(content="46 mm of rain expected in 48 hours."),
+        ],
+    )
+
+    body = chat(client, "Is my Minneriya field stressed?")
+
+    assert body["missing"] == []
+    assert body["answer"] == "Your field got less green in the last two weeks, and more heavy rain is coming."
+    assert {f["status"] for f in body["findings"].values()} == {"ok"}
+
+
+def test_a_timed_out_advisory_agent_is_named_in_missing(client, vector_store):
+    use_orchestrator(
+        vector_store,
+        timeout_s=0.2,
+        advisory_agent=SlowAgent("advisory_agent", seconds=5),
+        orchestrator=[
+            calls(("save_requirements", REQUIREMENTS)),
+            calls(("ask_advisory_agent", {"decision": "Should the farmer spray fungicide this week?"})),
+        ],
+    )
+
+    body = chat(client, "Should I spray fungicide on my Minneriya field this week?")
+
+    assert body["answer"].startswith("This agent did not answer within 0.2 seconds")
+    assert body["missing"] == ["advisory"]
+    assert body["answer"].endswith("Not available for this answer: the final recommendation.")
+
+
+def test_missing_lists_names_in_order_and_the_note_reads_well():
+    findings = {
+        "weather": {"summary": "", "data": {}, "status": "timed_out"},
+        "knowledge": {"summary": "", "data": {"found": False}, "status": "ok"},
+        "farm_context": {"summary": "", "data": {}, "status": "failed"},
+    }
+
+    missing = missing_from(findings)
+
+    assert missing == ["farm_context", "weather"]
+    assert with_missing_note("Answer.", missing) == (
+        "Answer.\n\nNot available for this answer: the satellite data and the weather data."
+    )
+    assert with_missing_note("Answer.", []) == "Answer."
+
+
+def test_fieldsat_stopped_before_the_fields_are_looked_up_does_not_fail_the_turn(client, vector_store):
+    models = {name: ScriptedChatModel(replies=[]) for name in ["weather", "farm_context", "knowledge", "advisory"]}
+    fieldsat = asyncio.run(load_fake_fieldsat())
+
+    async def unreachable() -> dict:
+        raise RuntimeError("Client failed to connect: All connection attempts failed")
+
+    stopped = StructuredTool.from_function(coroutine=unreachable, name="list_fields", description="List every field.")
+    fieldsat = FieldSat(
+        tools=[stopped, *[t for t in fieldsat.tools if t.name != "list_fields"]], instructions=fieldsat.instructions
+    )
+    orchestrator = ScriptedChatModel(
+        replies=[
+            calls(("list_fields", {})),
+            AIMessage(content="I cannot reach the field service right now, so I cannot look up your field."),
+        ]
+    )
+    agent = build_orchestrator(
+        orchestrator,
+        fieldsat,
+        build_weather_agent(models["weather"], fieldsat),
+        build_farm_context_agent(models["farm_context"], fieldsat),
+        build_fieldoracle_agent(models["knowledge"], vector_store),
+        build_advisory_agent(models["advisory"]),
+        checkpointer=InMemorySaver(),
+        store=InMemoryStore(),
+        specialist_timeout_s=5,
+    )
+    app.dependency_overrides[get_chat_service] = lambda: ChatService(agent)
+
+    response = client.post("/chat", json={"message": "Is my field stressed?", "user_id": "farmer-001"})
+    body = response.json()
+
+    assert response.status_code == 200  # the turn finishes instead of failing
+    assert body["answer"] == "I cannot reach the field service right now, so I cannot look up your field."
+    assert body["tools_called"] == ["list_fields"]
+    assert "FieldSat could not be reached" in orchestrator.received[1][-1].text  # what the model was told
