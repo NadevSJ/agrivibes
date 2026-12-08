@@ -1,10 +1,11 @@
-"""Case 2: dependable specialists. A time limit for each one, settings that refuse bad values, and a missing list."""
+"""Case 2: dependable specialists. Settings that refuse bad values, a time limit, a missing list, and a tool cache."""
 
 import asyncio
 import time
+from types import SimpleNamespace
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
@@ -17,6 +18,7 @@ from agrivibe.agents.orchestrator import build_orchestrator
 from agrivibe.agents.weather import build_weather_agent
 from agrivibe.config import Settings
 from agrivibe.core.mcp import FieldSat
+from agrivibe.core.toolcache import ToolCache
 from agrivibe.dependencies import get_chat_service
 from agrivibe.main import app
 from agrivibe.service.chatting import ChatService, missing_from, with_missing_note
@@ -171,6 +173,26 @@ def test_one_slow_specialist_does_not_hold_up_the_other(client, vector_store):
     assert body["findings"]["weather"]["summary"] == "46 mm of rain expected in 48 hours."
     assert body["findings"]["weather"]["data"]["rainfall_forecast_next_48_hours_mm"] == 46.0
     assert body["missing"] == ["farm_context"]
+
+
+def test_the_slow_demo_field_is_stopped_at_the_limit(client, vector_store):
+    slow_field = {**REQUIREMENTS, "field_id": "SL-PADDY-SLOW"}
+    use_orchestrator(
+        vector_store,
+        timeout_s=0.5,
+        orchestrator=[
+            calls(("save_requirements", slow_field)),
+            calls(("ask_farm_context_agent", {"task": "NDVI trend over 14 days"})),
+            AIMessage(content="The satellite information did not arrive in time."),
+        ],
+        farm_context=[calls(("get_satellite_analysis", {"field_id": "SL-PADDY-SLOW", "comparison_days": 14}))],
+    )
+
+    started = time.monotonic()
+    body = chat(client, "Is field SL-PADDY-SLOW stressed?")
+
+    assert time.monotonic() - started < 3  # the fake FieldSat would take 60 seconds
+    assert body["findings"]["farm_context"]["status"] == "timed_out"
 
 
 def test_a_specialist_within_the_limit_is_not_affected(client, vector_store):
@@ -350,3 +372,146 @@ def test_fieldsat_stopped_before_the_fields_are_looked_up_does_not_fail_the_turn
     assert body["answer"] == "I cannot reach the field service right now, so I cannot look up your field."
     assert body["tools_called"] == ["list_fields"]
     assert "FieldSat could not be reached" in orchestrator.received[1][-1].text  # what the model was told
+
+
+# ---------- the tool cache ----------
+
+
+class FakeClock:
+    """A clock the test moves forward by hand."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def count_calls(fieldsat, tool_name: str) -> list[str]:
+    """Counts the real FieldSat calls of one tool: each call adds its field_id to the list."""
+    tool = next(t for t in fieldsat.tools if t.name == tool_name)
+    real_call, called = tool.coroutine, []
+
+    async def counted(**arguments):
+        called.append(arguments["field_id"])
+        return await real_call(**arguments)
+
+    tool.coroutine = counted
+    return called
+
+
+def weather_turns(*fields):
+    """Scripted replies for one weather question per field, each one in a new conversation."""
+    replies = {"orchestrator": [], "weather": []}
+    for field in fields:
+        replies["orchestrator"] += [
+            calls(("save_requirements", {**REQUIREMENTS, "field_id": field})),
+            calls(("ask_weather_agent", {"task": "Rain last week"})),
+            AIMessage(content=f"Here is the rain on {field}."),
+        ]
+        replies["weather"] += [
+            calls(("get_weather_context", {"field_id": field})),
+            AIMessage(content="112 mm of rain in the last 7 days."),
+        ]
+    return replies
+
+
+def use_cached_weather(vector_store, ttl_s, clock, *fields):
+    """The real Weather Agent with a ToolCache, behind POST /chat. Returns the list of real FieldSat calls."""
+    models = {name: ScriptedChatModel(replies=replies) for name, replies in weather_turns(*fields).items()}
+    fieldsat = asyncio.run(load_fake_fieldsat())
+    called = count_calls(fieldsat, "get_weather_context")
+    cache = ToolCache(ttl_s, clock=clock)
+    agent = build_orchestrator(
+        models["orchestrator"],
+        fieldsat,
+        build_weather_agent(models["weather"], fieldsat, cache=cache),
+        build_farm_context_agent(ScriptedChatModel(replies=[]), fieldsat, cache=cache),
+        build_fieldoracle_agent(ScriptedChatModel(replies=[]), vector_store),
+        build_advisory_agent(ScriptedChatModel(replies=[])),
+        checkpointer=InMemorySaver(),
+        store=InMemoryStore(),
+        specialist_timeout_s=5,
+    )
+    app.dependency_overrides[get_chat_service] = lambda: ChatService(agent)
+    return called
+
+
+def test_the_same_weather_question_twice_calls_fieldsat_once(client, vector_store):
+    called = use_cached_weather(vector_store, 600, FakeClock(), MINNERIYA, MINNERIYA)
+
+    first = chat(client, "Has it rained on my Minneriya field?")
+    second = chat(client, "Has it rained on my Minneriya field?")
+
+    assert called == [MINNERIYA]  # the second answer came from the cache
+    assert second["findings"]["weather"]["data"] == first["findings"]["weather"]["data"]
+    assert second["findings"]["weather"]["status"] == "ok"
+
+
+def test_a_different_field_is_not_served_from_the_cache(client, vector_store):
+    called = use_cached_weather(vector_store, 600, FakeClock(), MINNERIYA, "SL-PADDY-POOR")
+
+    chat(client, "Has it rained on my Minneriya field?")
+    chat(client, "Has it rained on field SL-PADDY-POOR?")
+
+    assert called == [MINNERIYA, "SL-PADDY-POOR"]
+
+
+def test_a_failed_call_is_never_stored(client, vector_store):
+    called = use_cached_weather(vector_store, 600, FakeClock(), "SL-PADDY-WEATHER-FAIL", "SL-PADDY-WEATHER-FAIL")
+
+    first = chat(client, "Has it rained on field SL-PADDY-WEATHER-FAIL?")
+    second = chat(client, "Has it rained on field SL-PADDY-WEATHER-FAIL?")
+
+    assert called == ["SL-PADDY-WEATHER-FAIL", "SL-PADDY-WEATHER-FAIL"]  # asked the server again
+    assert first["missing"] == second["missing"] == ["weather"]
+
+
+def test_an_entry_older_than_the_lifetime_is_fetched_again(client, vector_store):
+    clock = FakeClock()
+    called = use_cached_weather(vector_store, 60, clock, MINNERIYA, MINNERIYA)
+
+    chat(client, "Has it rained on my Minneriya field?")
+    clock.now += 61  # a minute and a second later
+    chat(client, "Has it rained on my Minneriya field?")
+
+    assert called == [MINNERIYA, MINNERIYA]
+
+
+def test_a_lifetime_of_0_turns_the_cache_off(client, vector_store):
+    called = use_cached_weather(vector_store, 0, FakeClock(), MINNERIYA, MINNERIYA)
+
+    chat(client, "Has it rained on my Minneriya field?")
+    chat(client, "Has it rained on my Minneriya field?")
+
+    assert called == [MINNERIYA, MINNERIYA]
+
+
+def test_the_key_is_the_tool_name_plus_its_inputs():
+    one = ToolCache.key({"name": "get_satellite_analysis", "args": {"field_id": MINNERIYA, "comparison_days": 14}})
+    same = ToolCache.key({"name": "get_satellite_analysis", "args": {"comparison_days": 14, "field_id": MINNERIYA}})
+    other = ToolCache.key({"name": "get_weather_context", "args": {"field_id": MINNERIYA}})
+
+    assert one == same  # the order of the inputs does not matter
+    assert one != other
+
+
+def test_a_stored_result_cannot_be_changed_by_whoever_reads_it():
+    cache = ToolCache(600, clock=FakeClock())
+    call = {"name": "get_weather_context", "args": {"field_id": MINNERIYA}, "id": "call-1"}
+    reply = ToolMessage(
+        content="112 mm",
+        artifact={"structured_content": {"note": "as FieldSat sent it"}},
+        tool_call_id="call-1",
+        name="get_weather_context",
+    )
+
+    async def handler(request):
+        return reply
+
+    first = asyncio.run(cache.awrap_tool_call(SimpleNamespace(tool_call=call), handler))
+    first.artifact["structured_content"]["note"] = "edited by the fence"
+    second = asyncio.run(cache.awrap_tool_call(SimpleNamespace(tool_call={**call, "id": "call-2"}), handler))
+
+    assert second.artifact["structured_content"]["note"] == "as FieldSat sent it"
+    assert second.tool_call_id == "call-2"  # the reply belongs to the new call
