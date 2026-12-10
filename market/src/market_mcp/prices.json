@@ -1,0 +1,19 @@
+{
+  "note": "MADE-UP PRACTICE PRICES for the AgriVibe course project. They are not real market prices: never use them to sell a harvest.",
+  "unit": "rupees per kg",
+  "weekly": [
+    { "variety": "Nadu", "weeks_ago": 1, "rs_per_kg": 112 },
+    { "variety": "Nadu", "weeks_ago": 2, "rs_per_kg": 109 },
+    { "variety": "Nadu", "weeks_ago": 3, "rs_per_kg": 107 },
+    { "variety": "Nadu", "weeks_ago": 4, "rs_per_kg": 105 },
+    { "variety": "Nadu", "weeks_ago": 5, "rs_per_kg": 104 },
+    { "variety": "Nadu", "weeks_ago": 6, "rs_per_kg": 102 },
+    { "variety": "Samba", "weeks_ago": 1, "rs_per_kg": 122 },
+    { "variety": "Samba", "weeks_ago": 2, "rs_per_kg": 124 },
+    { "variety": "Samba", "weeks_ago": 3, "rs_per_kg": 126 },
+    { "variety": "Samba", "weeks_ago": 4, "rs_per_kg": 128 },
+    { "variety": "Samba", "weeks_ago": 5, "rs_per_kg": 129 },
+    { "variety": "Samba", "weeks_ago": 6, "rs_per_kg": 131 }
+  ],
+  "guaranteed": { "Nadu": 120, "Samba": 125 }
+}
