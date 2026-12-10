@@ -1,0 +1,9 @@
+# Local state never enters the build context. The market server needs no secrets at all.
+.env
+.env.*
+.venv
+.git
+.idea
+__pycache__
+*.pyc
+tests
