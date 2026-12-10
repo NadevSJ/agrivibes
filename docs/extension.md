@@ -50,4 +50,39 @@ AgriVibe's answer is only as fast as its slowest specialist. When FieldSat is sl
 
 ## Case 1: The Fifth Specialist
 
-(Days 9 to 11.)
+### The problem
+
+A farmer types “What was the price of Nadu rice last week?” or “Should I sell my harvest now or wait two weeks?”. AgriVibe's four specialists know the weather, the field, the cultivation guides and how to weigh a decision, but there is no price data at all, so the best it can do is say it does not know. The worst case is a model that fills the gap with a number that sounds right, and a farmer who trusts it could sell a whole season's harvest for less than it is worth. A sell-or-wait question is harder still: it needs the price trend and the weather side by side, and nothing in AgriVibe brings the two together today.
+
+### My design
+
+1. **market-mcp, my own MCP server** (Day 9). Built with FastMCP like FieldSat, it serves two read-only tools on port 8002: `get_price`, which gives one variety's price for one week (`weeks_ago` 1 is last week, up to 6) with that week's Monday and Sunday in Sri Lanka time, and `get_guaranteed_price`, the government's guaranteed price. Every number comes from `prices.json`, twelve made-up practice prices for Nadu and Samba in rupees per kg, and every reply carries its unit and `made_up: true`, so no one can mistake it for a real market price. It never guesses: a week outside 1 to 6 is refused by the tool's input schema before my code runs, and an unknown variety, such as Keeri Samba, gets an error that names the varieties it does know.
+2. **The Market Agent and its routing** (Day 10). A fifth specialist that may call only these two tools, and routing rules that send price questions to it, and sell-or-wait questions to it and the Weather Agent before the Advisory Agent decides.
+3. **Both cases together** (Day 11). Case 2's time limit, missing list and cache also protect the Market Agent, so a slow or stopped price server never holds up an answer.
+
+### Where it plugs in
+
+| Part                             | File                                        | What changes                                                                                                                                                                                                                          |
+| -------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The server and its two tools     | `market/src/market_mcp/server.py`           | `create_server` builds the FastMCP server with `get_price` and `get_guaranteed_price`, both marked read-only; every reply carries its unit and `made_up: true`, and an unknown variety raises a `ToolError` that names the known ones |
+| The price file                   | `market/src/market_mcp/prices.json`         | 12 made-up weekly prices (Nadu and Samba × 6 weeks) and one guaranteed price each, in rupees per kg, with a note that says they are practice data; `data.py` refuses a missing week or a row listed twice when the server starts      |
+| A private compose service        | `compose.yaml`                              | a `market` service built from `market/Dockerfile`, which runs as a non-root user with a health check on port 8002; no `ports`, so only the other containers can reach it, and no `env_file`, because it needs no keys                 |
+| Loading the market tools         | `backend/src/agrivibe/core/mcp.py`          | (Day 10)                                                                                                                                                                                                                              |
+| The Market Agent                 | `backend/src/agrivibe/agents/market/`       | (Day 10)                                                                                                                                                                                                                              |
+| ask_market_agent and the routing | `backend/src/agrivibe/agents/orchestrator/` | (Day 10)                                                                                                                                                                                                                              |
+
+### How I tested it
+
+(Day 11: the tests in `market/tests` and `backend/tests/test_case1.py`, and the golden items tagged `case1`.)
+
+### Alternatives I rejected
+
+(Day 14.)
+
+### Trade-offs I accepted
+
+(Day 14.)
+
+### One limitation
+
+(Day 14.)

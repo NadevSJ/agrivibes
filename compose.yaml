@@ -6,6 +6,11 @@ services:
     env_file: .env
     restart: unless-stopped
 
+  # Case 1: the market server. No env_file: it needs no keys. No ports: only the backend reaches it.
+  market:
+    build: ./market
+    restart: unless-stopped
+
   backend:
     build: ./backend
     env_file: .env
