@@ -18,6 +18,8 @@ from agrivibe.agents.farm_context import build_farm_context_agent
 from agrivibe.agents.farm_context.prompts import SYSTEM_PROMPT as FARM_PROMPT
 from agrivibe.agents.fieldoracle import build_fieldoracle_agent
 from agrivibe.agents.fieldoracle.prompts import SYSTEM_PROMPT as KNOWLEDGE_PROMPT
+from agrivibe.agents.market import build_market_agent
+from agrivibe.agents.market.prompts import SYSTEM_PROMPT as MARKET_PROMPT
 from agrivibe.agents.orchestrator import build_orchestrator
 from agrivibe.agents.orchestrator.prompts import SYSTEM_PROMPT as ORCHESTRATOR_PROMPT
 from agrivibe.agents.weather import build_weather_agent
@@ -30,7 +32,7 @@ from agrivibe.core.guardrails import (
     specialist_guardrails,
 )
 from agrivibe.core.llm import create_chat_model
-from agrivibe.core.mcp import FieldSat
+from agrivibe.core.mcp import FieldSat, McpServer
 from agrivibe.core.reranker import Reranker
 from agrivibe.core.toolcache import ToolCache
 from agrivibe.core.tracing import Observability, create_observability, create_tracer, prompt_tracing
@@ -97,7 +99,7 @@ def get_answer_service() -> AnswerService:
     return AnswerService(rag_agent, get_tracer())
 
 
-def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
+def build_chat_service(settings: Settings, fieldsat: FieldSat, market: McpServer | None = None) -> ChatService:
     """Builds the specialists and the orchestrator that calls them.
 
     Called once, from the lifespan in main.py: the FieldSat tools are only known after
@@ -106,6 +108,7 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
     Args:
         settings: Application settings.
         fieldsat: The tools and instructions loaded from the FieldSat MCP server.
+        market: Case 1. The market server's tools and instructions, or None if it was not running.
 
     Returns:
         The service behind POST /chat.
@@ -136,6 +139,14 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
     advisory_agent = build_advisory_agent(
         model, [*advisory_guardrails(settings), *prompt_tracing(settings, "agrivibe-advisory", ADVISORY_PROMPT)]
     )
+    # Case 1: the fifth specialist, if the market server was running when the app started.
+    market_agent = None
+    if market is not None:
+        market_agent = build_market_agent(
+            model,
+            market,
+            [*specialist_guards, *prompt_tracing(settings, "agrivibe-market", market.prompt(MARKET_PROMPT))],
+        )
     # Both live in process memory, so they reset when the app restarts.
     # In production they would be database-backed (Postgres, Redis).
     orchestrator = build_orchestrator(
@@ -145,6 +156,7 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
         farm_context_agent,
         knowledge_agent,
         advisory_agent,
+        market_agent,
         checkpointer=InMemorySaver(),
         store=InMemoryStore(),
         guardrails=[*orchestrator_guardrails(
