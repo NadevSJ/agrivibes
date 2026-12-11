@@ -24,6 +24,7 @@ def build_orchestrator(
     farm_context_agent,
     knowledge_agent,
     advisory_agent,
+    market_agent=None,
     checkpointer: Checkpointer = None,
     store: BaseStore | None = None,
     guardrails=(),
@@ -42,6 +43,7 @@ def build_orchestrator(
         farm_context_agent: Built by build_farm_context_agent.
         knowledge_agent: Built by build_fieldoracle_agent, without a checkpointer.
         advisory_agent: Built by build_advisory_agent.
+        market_agent: Case 1. Built by build_market_agent, or None if the market server was not running.
         checkpointer: Saves each thread's state (messages, requirements, findings), so the
             farmer can ask follow-up questions.
         store: Long-term memory shared by every thread. Holds each farmer's saved field.
@@ -55,7 +57,12 @@ def build_orchestrator(
         *pick_tools(fieldsat.tools, "list_fields"),
         save_requirements,
         *make_specialist_tools(
-            weather_agent, farm_context_agent, knowledge_agent, advisory_agent, timeout_s=specialist_timeout_s
+            weather_agent,
+            farm_context_agent,
+            knowledge_agent,
+            advisory_agent,
+            market_agent=market_agent,
+            timeout_s=specialist_timeout_s,
         ),
     ]
     return create_agent(

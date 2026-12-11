@@ -15,6 +15,7 @@ UNAVAILABLE = {
     "farm_context": "the satellite data",
     "knowledge": "the document search",
     "advisory": "the final recommendation",
+    "market": "the price data",  # Case 1
 }
 
 

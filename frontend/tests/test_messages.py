@@ -65,3 +65,31 @@ def test_pending_and_failed_questions_are_shown_after_the_conversation():
 
     failed = messages.chat_messages([], failed=("Hi", "AgriVibe took too long."))
     assert failed[-1]["content"] == "⚠️ **No answer this time.** AgriVibe took too long."
+
+
+PRICE = {"variety": "Nadu", "weeks_ago": 1, "week_start": "2026-11-30", "week_end": "2026-12-06",
+         "price_rs_per_kg": 112.0, "unit": "rupees per kg", "made_up": True}
+
+
+def test_a_price_question_shows_the_market_agent_and_its_finding():
+    turn = Turn(message="What was the price of Nadu rice last week?", answer="112 rupees per kg.",
+                tools_called=["ask_market_agent"],
+                findings={"market": Finding(summary="Nadu: 112 rupees per kg last week.", data={"prices": [PRICE]})})
+
+    parent, market = messages.trace(turn, 0)
+
+    assert parent["metadata"]["title"] == "Worked with 1 agent"
+    assert market["metadata"]["title"] == "Market agent"
+    assert market["metadata"]["log"] == "Done"
+    assert "112 rupees per kg" in market["content"]
+
+
+def test_a_market_server_that_is_down_is_named_in_the_trace():
+    turn = Turn(message="What was the price of Nadu rice last week?", answer="Prices are unavailable.",
+                tools_called=["ask_market_agent"],
+                findings={"market": Finding(summary="The price information is unavailable.", data={})})
+
+    parent, market = messages.trace(turn, 0)
+
+    assert parent["metadata"]["log"] == "No data from Market"
+    assert market["metadata"]["log"] == "No data"

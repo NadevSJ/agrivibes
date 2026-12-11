@@ -1,6 +1,7 @@
-"""Stand-ins for OpenAI, Pinecone and FieldSat, so the tests run offline and for free."""
+"""Stand-ins for OpenAI, Pinecone, FieldSat and the market server, so the tests run offline and for free."""
 
 import asyncio
+from datetime import date, timedelta
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -11,7 +12,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.vectorstores import InMemoryVectorStore
 from pydantic import Field
 
-from agrivibe.core.mcp import FieldSat, load_fieldsat
+from agrivibe.core.mcp import FieldSat, McpServer, load_fieldsat, load_market
 
 
 class FakeVectorStore(InMemoryVectorStore):
@@ -170,3 +171,51 @@ def fake_fieldsat() -> FastMCP:
 async def load_fake_fieldsat() -> FieldSat:
     """The fake server's tools and instructions, read by the app's own load_fieldsat."""
     return await load_fieldsat(fake_fieldsat())
+
+
+# Case 1: market-mcp's practice prices, so the fake and the real server agree. Index 0 is last week.
+MARKET_INSTRUCTIONS = "Made-up practice prices for Nadu and Samba, in rupees per kg. weeks_ago=1 is last week."
+WEEKLY_PRICES = {"Nadu": [112.0, 109.0, 107.0, 105.0, 104.0, 102.0], "Samba": [122.0, 124.0, 126.0, 128.0, 129.0, 131.0]}
+GUARANTEED_PRICES = {"Nadu": 120.0, "Samba": 125.0}
+LAST_WEEK = date(2026, 11, 30)  # a Monday. The fake's weeks never move, so tests and evals stay the same.
+
+
+def fake_market() -> FastMCP:
+    """A stand-in for the market-mcp server: the same two tools and prices, and weeks that never move."""
+    mcp = FastMCP("Market (test)", instructions=MARKET_INSTRUCTIONS)
+
+    def known(variety: str) -> str:
+        name = variety.strip().lower().removesuffix(" rice").capitalize()
+        if name not in GUARANTEED_PRICES:
+            raise ToolError(f"No prices for {variety!r}. Known varieties: Nadu, Samba.")
+        return name
+
+    @mcp.tool
+    def get_price(variety: str, weeks_ago: int = 1) -> dict:
+        """The average price paid for one paddy variety in one week, in rupees per kg. Practice data, made up."""
+        name = known(variety)
+        if not 1 <= weeks_ago <= 6:
+            raise ToolError("weeks_ago must be from 1 to 6.")
+        start = LAST_WEEK - timedelta(weeks=weeks_ago - 1)
+        return {
+            "variety": name,
+            "weeks_ago": weeks_ago,
+            "week_start": start.isoformat(),
+            "week_end": (start + timedelta(days=6)).isoformat(),
+            "price_rs_per_kg": WEEKLY_PRICES[name][weeks_ago - 1],
+            "unit": "rupees per kg",
+            "made_up": True,
+        }
+
+    @mcp.tool
+    def get_guaranteed_price(variety: str) -> dict:
+        """The government's guaranteed purchase price for one paddy variety, in rupees per kg. Practice data."""
+        name = known(variety)
+        return {"variety": name, "guaranteed_rs_per_kg": GUARANTEED_PRICES[name], "unit": "rupees per kg", "made_up": True}
+
+    return mcp
+
+
+async def load_fake_market() -> McpServer:
+    """The fake market server's tools and instructions, read by the app's own load_market."""
+    return await load_market(fake_market())
