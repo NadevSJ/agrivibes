@@ -89,3 +89,48 @@ By hand, with FieldSat in demo mode (`uv run fieldsat --demo --transport http --
 - Ask a decision question about SL-PADDY-MINNERIYA in `/docs`, and stop FieldSat with Ctrl+C while it
   runs: no crash, and `missing` names the specialists that lost their data.
 - Ask the same weather question twice: the backend log shows `tool cache hit` the second time.
+
+## Case 1: the fifth specialist
+
+A fifth specialist, the **Market Agent**, answers paddy price questions from a new MCP server,
+`market-mcp`, in the `market` folder. Its prices are **made up** for practice: 2 varieties (Nadu
+and Samba) over 6 weeks, in rupees per kg. They are not real market prices.
+
+| Part                                                                 | Where                                       |
+| -------------------------------------------------------------------- | ------------------------------------------- |
+| The server and its two tools, `get_price` and `get_guaranteed_price` | `market/`                                   |
+| Loading its tools at startup, the same way as FieldSat's             | `backend/src/agrivibe/core/mcp.py`          |
+| The Market Agent                                                     | `backend/src/agrivibe/agents/market/`       |
+| `ask_market_agent` and the routing rules                             | `backend/src/agrivibe/agents/orchestrator/` |
+
+Routing: a price question goes to the Market Agent only. "Sell now or wait" goes to the Market and
+Weather agents, then the Advisory Agent. Every other question is routed as before.
+
+| Setting      | Default                     | What it does                                                                      |
+| ------------ | --------------------------- | --------------------------------------------------------------------------------- |
+| `MARKET_URL` | `http://127.0.0.1:8002/mcp` | Where the backend finds the market server. Compose sets `http://market:8002/mcp`. |
+
+If the market server is not running when the backend starts, the backend still starts, and price
+questions are answered as unavailable until it restarts with the server running. If the server
+stops later, `missing` names `market`, and the answer says the price data is not available. It never
+makes up a price. Both Case 2 protections cover the Market Agent too: the time limit, and the cache
+for its read-only tools.
+
+### Test Case 1
+
+```bash
+cd market && uv run pytest
+cd backend && uv run pytest tests/test_case1.py
+cd backend && uv run python -m evals.run_evals --set case1 --runs 2 --no-langfuse
+```
+
+By hand, with FieldSat, the market server and the backend running:
+
+- "What was the price of Nadu rice last week?": `tools_called` is `["ask_market_agent"]`, and the
+  answer gives the price with its unit and its week.
+- "Should I sell my harvest now or wait two weeks? My field is Minneriya.": the Market and Weather
+  agents, then the Advisory Agent.
+- Stop the market server (Ctrl+C, or `docker compose stop market`), then ask a price question: the
+  answer says prices are unavailable and gives no number, and `missing` is `["market"]`. Ask one the
+  cache does not hold: a price stored in the last `TOOL_CACHE_TTL_S` seconds is still answered from
+  memory. Restarting the backend first empties the cache.
