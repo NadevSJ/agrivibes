@@ -188,6 +188,18 @@ def openai_moderation(api_key: str, model: str) -> Callable[[str], Awaitable[boo
     return moderate
 
 
+def moderation_check(settings) -> Callable[[str], Awaitable[bool]] | None:
+    """The moderation check the settings ask for, or None when MODERATION=false.
+
+    It uses OPENAI_MODERATION_API_KEY when that is set, and OPENAI_API_KEY otherwise, so a key that may not
+    call the moderation endpoint (HTTP 403) can still be used for everything else.
+    """
+    if not settings.moderation:
+        return None
+    key = settings.openai_moderation_api_key or settings.openai_api_key
+    return openai_moderation(key.get_secret_value(), settings.moderation_model)
+
+
 def orchestrator_guardrails(settings, moderate: Callable[[str], Awaitable[bool]] | None) -> list[AgentMiddleware]:
     """The orchestrator's guardrails, in the order a request meets them. Empty when GUARDRAILS=false."""
     if not settings.guardrails:

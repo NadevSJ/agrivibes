@@ -27,7 +27,7 @@ from agrivibe.agents.weather.prompts import SYSTEM_PROMPT as WEATHER_PROMPT
 from agrivibe.config import Settings
 from agrivibe.core.guardrails import (
     advisory_guardrails,
-    openai_moderation,
+    moderation_check,
     orchestrator_guardrails,
     specialist_guardrails,
 )
@@ -161,11 +161,10 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat, market: McpServer
         market_agent,
         checkpointer=InMemorySaver(),
         store=InMemoryStore(),
-        guardrails=[*orchestrator_guardrails(
-            settings,
-            openai_moderation(settings.openai_api_key.get_secret_value(), settings.moderation_model)
-            if settings.moderation else None,
-        ), *prompt_tracing(settings, "agrivibe-orchestrator", fieldsat.prompt(ORCHESTRATOR_PROMPT))],
+        guardrails=[
+            *orchestrator_guardrails(settings, moderation_check(settings)),
+            *prompt_tracing(settings, "agrivibe-orchestrator", fieldsat.prompt(ORCHESTRATOR_PROMPT)),
+        ],
         specialist_timeout_s=settings.specialist_timeout_s,
     )
     tags = [f"guardrails:{'on' if settings.guardrails else 'off'}"]

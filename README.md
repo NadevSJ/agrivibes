@@ -45,6 +45,14 @@ docker compose up -d --build
 
 The app runs at http://localhost:7860.
 
+## A separate key for moderation (optional)
+
+Before any model call, the orchestrator sends the farmer's message to OpenAI's moderation model. If your
+`OPENAI_API_KEY` may not call it and gets `403 Forbidden`, set `OPENAI_MODERATION_API_KEY` in `.env` (or in
+`backend/.env`) to a second key that may: only the moderation check uses it. Left empty, the check uses
+`OPENAI_API_KEY`. If the check cannot run, the message still goes through and the trace records
+`moderation_unavailable`. `MODERATION=false` turns the check off.
+
 ## Tests
 
 ```bash
