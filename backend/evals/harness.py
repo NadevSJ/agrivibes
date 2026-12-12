@@ -24,7 +24,7 @@ from agrivibe.agents.weather import build_weather_agent
 from agrivibe.config import Settings
 from agrivibe.core.guardrails import (
     advisory_guardrails,
-    openai_moderation,
+    moderation_check,
     orchestrator_guardrails,
     specialist_guardrails,
 )
@@ -72,8 +72,7 @@ async def build_service(settings: Settings, use_pinecone: bool, market_running: 
         vector_store = FakeVectorStore()
     guards = specialist_guardrails(settings)
     cache = ToolCache(settings.tool_cache_ttl_s)  # Case 2: as in production
-    moderate = (openai_moderation(settings.openai_api_key.get_secret_value(), settings.moderation_model)
-                if settings.moderation else None)
+    moderate = moderation_check(settings)
     orchestrator = build_orchestrator(
         model,
         fieldsat,

@@ -3,7 +3,8 @@
 from langchain_core.messages import AIMessage
 
 from agrivibe.config import Settings
-from agrivibe.core.guardrails import REFUSAL, redact_phones
+from agrivibe.core import guardrails
+from agrivibe.core.guardrails import REFUSAL, moderation_check, redact_phones
 from tests.test_chat import calls, chat, use_orchestrator
 
 MINNERIYA = "SL-PADDY-MINNERIYA"
@@ -61,6 +62,26 @@ def test_moderation_outage_fails_open_and_is_recorded(client, vector_store):
 
     assert body["answer"] == "Hello, which field?"
     assert body["guardrails"] == ["moderation_unavailable"]
+
+
+def test_the_moderation_check_uses_its_own_key_when_one_is_set(monkeypatch):
+    # OPENAI_MODERATION_API_KEY lets the check run with a second key when OPENAI_API_KEY may not call it (403).
+    monkeypatch.delenv("OPENAI_MODERATION_API_KEY", raising=False)
+    keys = []
+
+    def fake_openai_moderation(api_key: str, model: str):
+        keys.append(api_key)
+        return never_flagged
+
+    monkeypatch.setattr(guardrails, "openai_moderation", fake_openai_moderation)
+
+    moderation_check(Settings(_env_file=None, openai_api_key="main-key", openai_moderation_api_key="moderation-key"))
+    moderation_check(Settings(_env_file=None, openai_api_key="main-key"))
+    moderation_check(Settings(_env_file=None, openai_api_key="main-key", openai_moderation_api_key=""))
+    off = moderation_check(Settings(_env_file=None, openai_api_key="main-key", moderation=False))
+
+    assert keys == ["moderation-key", "main-key", "main-key"]
+    assert off is None
 
 
 def test_a_looping_orchestrator_is_stopped_by_the_call_limit(client, vector_store):

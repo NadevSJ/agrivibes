@@ -54,6 +54,9 @@ class Settings(BaseSettings):
     # API key is not allowed to call it (HTTP 403), rather than recording "moderation_unavailable" on every turn.
     moderation: bool = True
     moderation_model: str = "omni-moderation-latest"
+    # Optional: a second OpenAI key for the moderation check only, for when OPENAI_API_KEY may not call it.
+    # Unset or empty, the check uses OPENAI_API_KEY. Every other OpenAI call always uses OPENAI_API_KEY.
+    openai_moderation_api_key: SecretStr | None = None
     # Output check: a fertiliser dose above this, per application, is withheld. A demo value, not agronomy advice.
     max_dose_kg_per_ha: int = 150
     # Limits per chat turn, so a confused orchestrator cannot loop and burn tokens.
