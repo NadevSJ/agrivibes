@@ -33,12 +33,13 @@ RESULTS = Path(__file__).parent / "results"
 class Runner:
     """Answers and scores golden items, with the agents and judge built once (in the one event loop we use)."""
 
-    def __init__(self, service, judge: Judge, settings, langfuse=None):
+    def __init__(self, service, judge: Judge, settings, langfuse=None, market_down=None):
         self.service, self.judge, self.settings, self.langfuse = service, judge, settings, langfuse
+        self.market_down = market_down  # Case 1: the service for items that need the market server off
 
     async def answer(self, item: Item, tag: str) -> dict:
         """Runs one golden question through AgriVibe. Traced into the current experiment item when on Langfuse."""
-        service = self.service
+        service = self.market_down if item.market_down else self.service
         if self.langfuse is not None:
             # A plain handler nests under the experiment item's span. Safe without a lock: chat() reads
             # service.tracer before its first await, so concurrent items can't swap it mid-call.
@@ -157,7 +158,12 @@ async def main(args) -> None:
         items = [i for i in items if "knowledge" not in i.tags]
     langfuse = None if args.no_langfuse else create_langfuse(settings)
     service = await build_service(settings, use_pinecone)
-    runner = Runner(service, Judge(settings.judge_model, settings.openai_api_key.get_secret_value()), settings, langfuse)
+    # Case 1: a second world, with the market server off, built only if an item needs it.
+    market_down = None
+    if any(item.market_down for item in items):
+        market_down = await build_service(settings, use_pinecone, market_running=False)
+    judge = Judge(settings.judge_model, settings.openai_api_key.get_secret_value())
+    runner = Runner(service, judge, settings, langfuse, market_down)
     if langfuse is not None:
         upload_golden(langfuse, items)
     label = args.run_name or datetime.now(UTC).strftime("%H%M%S")

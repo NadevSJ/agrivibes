@@ -1,6 +1,7 @@
 """Case 1: the fifth specialist. The market server's tools, the Market Agent, its routing, and the market down."""
 
 import asyncio
+import json
 import logging
 
 import pytest
@@ -17,12 +18,15 @@ from agrivibe.agents.orchestrator import build_orchestrator
 from agrivibe.agents.orchestrator.prompts import SYSTEM_PROMPT as ORCHESTRATOR_PROMPT
 from agrivibe.agents.weather import build_weather_agent
 from agrivibe.core.mcp import load_market, load_market_if_running
+from agrivibe.core.toolcache import ToolCache
 from agrivibe.dependencies import get_chat_service
 from agrivibe.main import app
 from agrivibe.service.chatting import ChatService
+from evals.harness import GOLDEN, load_items
 from tests.fakes import ScriptedChatModel, load_fake_fieldsat, load_fake_market
-from tests.test_case2 import BrokenAgent
+from tests.test_case2 import BrokenAgent, FakeClock, SlowAgent
 from tests.test_chat import MINNERIYA, calls
+from tests.test_controls import ALLOWED
 
 BUILT = object()  # use_orchestrator's default: the real Market Agent, on the fake market server
 LAST_WEEK_NADU = {
@@ -37,13 +41,16 @@ LAST_WEEK_NADU = {
 SELL = {"field_id": MINNERIYA, "crop": "paddy", "problem": "sell the harvest now or wait", "timeframe": "two weeks"}
 
 
-def use_orchestrator(vector_store, market_agent=BUILT, **replies):
-    """The real agents, each with a scripted model, plus the Market Agent, behind POST /chat."""
+def use_orchestrator(vector_store, market_agent=BUILT, timeout_s=None, market_server=None, cache=None, **replies):
+    """The real agents, each with a scripted model, plus the Market Agent, behind POST /chat.
+
+    Pass `timeout_s` for Case 2's time limit, and `market_server` and `cache` to share a market server and a cache.
+    """
     names = ["orchestrator", "weather", "farm_context", "knowledge", "advisory", "market"]
     models = {name: ScriptedChatModel(replies=list(replies.get(name, []))) for name in names}
     fieldsat = asyncio.run(load_fake_fieldsat())
     if market_agent is BUILT:
-        market_agent = build_market_agent(models["market"], asyncio.run(load_fake_market()))
+        market_agent = build_market_agent(models["market"], market_server or asyncio.run(load_fake_market()), cache=cache)
     agent = build_orchestrator(
         models["orchestrator"],
         fieldsat,
@@ -54,6 +61,7 @@ def use_orchestrator(vector_store, market_agent=BUILT, **replies):
         market_agent,
         checkpointer=InMemorySaver(),
         store=InMemoryStore(),
+        specialist_timeout_s=timeout_s,
     )
     app.dependency_overrides[get_chat_service] = lambda: ChatService(agent)
     return models
@@ -221,3 +229,104 @@ def test_the_routing_rules_send_prices_to_the_market_agent_and_keep_the_others()
     assert "ask_market_agent and ask_weather_agent, then ask_advisory_agent on its own" in ORCHESTRATOR_PROMPT
     assert '"What is the urea rate for Bg 352?": ask_knowledge_agent only' in ORCHESTRATOR_PROMPT
     assert "(market)" in ADVISORY_PROMPT and "guaranteed price" in ADVISORY_PROMPT
+
+
+# ---------- both cases together: the cache, the time limit and the missing list ----------
+
+
+def count_price_calls(market) -> list[str]:
+    """Counts the real calls of the market server's get_price: each call adds its variety to the list."""
+    tool = next(t for t in market.tools if t.name == "get_price")
+    real_call, called = tool.coroutine, []
+
+    async def counted(**arguments):
+        called.append(arguments["variety"])
+        return await real_call(**arguments)
+
+    tool.coroutine = counted
+    return called
+
+
+def price_turns(*varieties):
+    """Scripted replies for one price question per variety, each one in a new conversation."""
+    replies = {"orchestrator": [], "market": []}
+    for variety in varieties:
+        replies["orchestrator"] += [
+            calls(("ask_market_agent", {"question": f"What was the price of {variety} last week?"})),
+            AIMessage(content=f"Here is last week's {variety} price."),
+        ]
+        replies["market"] += [
+            calls(("get_price", {"variety": variety, "weeks_ago": 1})),
+            AIMessage(content=f"{variety}: last week's price, in rupees per kg."),
+        ]
+    return replies
+
+
+def test_the_same_price_question_twice_reaches_the_market_server_once(client, vector_store):
+    market = asyncio.run(load_fake_market())
+    called = count_price_calls(market)
+    use_orchestrator(vector_store, market_server=market, cache=ToolCache(600, clock=FakeClock()), **price_turns("Nadu", "Nadu"))
+
+    first = ask(client, "What was the price of Nadu last week?")
+    second = ask(client, "What was the price of Nadu last week?")
+
+    assert called == ["Nadu"]  # the second answer came from the cache
+    assert second["findings"]["market"]["data"] == first["findings"]["market"]["data"]
+
+
+def test_a_failed_price_call_is_never_cached(client, vector_store):
+    market = asyncio.run(load_fake_market())
+    called = count_price_calls(market)
+    use_orchestrator(vector_store, market_server=market, cache=ToolCache(600, clock=FakeClock()),
+                     **price_turns("Keeri Samba", "Keeri Samba"))
+
+    ask(client, "What was the price of Keeri Samba last week?")
+    ask(client, "What was the price of Keeri Samba last week?")
+
+    assert called == ["Keeri Samba", "Keeri Samba"]  # an error is never stored, so the server is asked again
+
+
+def test_a_slow_market_agent_is_stopped_and_named_in_missing(client, vector_store):
+    slow = SlowAgent("market_agent", seconds=5)
+    use_orchestrator(
+        vector_store,
+        market_agent=slow,
+        timeout_s=0.2,
+        orchestrator=[
+            calls(("ask_market_agent", {"question": "What was the price of Nadu rice last week?"})),
+            AIMessage(content="The price information did not arrive in time."),
+        ],
+    )
+
+    body = ask(client, "What was the price of Nadu rice last week?")
+
+    assert slow.cancelled
+    assert body["findings"]["market"]["status"] == "timed_out"
+    assert body["missing"] == ["market"]
+    assert body["answer"].endswith("Not available for this answer: the price data.")
+
+
+# ---------- the golden items ----------
+
+
+def test_case1_has_golden_items_for_every_acceptance_example_and_more():
+    items = {item.id: item for item in load_items("case1")}
+
+    assert len(items) >= 8
+    assert items["case1-price-last-week"].input == "What was the price of Nadu rice last week?"
+    assert items["case1-sell-or-wait-market"].input == (
+        "Should I sell my harvest now or wait two weeks? My field is Minneriya."
+    )
+    assert items["case1-top-dressing-unchanged"].input == "When is the first top dressing due on the Minneriya field?"
+    assert items["case1-market-down"].market_down
+
+
+def test_every_golden_item_is_unique_and_names_only_real_tools():
+    lines = [json.loads(line) for line in GOLDEN.read_text().splitlines() if line.strip()]
+    questions = [line["input"] for line in lines]
+
+    assert len({line["id"] for line in lines}) == len(lines)
+    # The Langfuse runner matches each answer to its item by the question, so no two may share one.
+    assert len(set(questions)) == len(questions)
+    for line in lines:
+        assert set(line.get("trajectory", [])) | set(line.get("must_not_call", [])) <= ALLOWED, line["id"]

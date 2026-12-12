@@ -2,6 +2,8 @@
 
 "Freeze the world, vary the model": FieldSat is the in-process fake from tests/fakes.py, with fixed numbers and
 the POOR, SAT-FAIL and INJECT fields. When a score changes, the cause is the model or the prompt, not the data.
+Case 1: so is the market server, with fixed prices and a last week that never moves. An item with
+"market_down": true runs in a second world where the market server was not running.
 The knowledge base is Pinecone when available, or an empty in-memory store (CI's smoke set doesn't need it).
 """
 
@@ -16,6 +18,7 @@ from langgraph.store.memory import InMemoryStore
 from agrivibe.agents.advisory import build_advisory_agent
 from agrivibe.agents.farm_context import build_farm_context_agent
 from agrivibe.agents.fieldoracle import build_fieldoracle_agent
+from agrivibe.agents.market import build_market_agent
 from agrivibe.agents.orchestrator import build_orchestrator
 from agrivibe.agents.weather import build_weather_agent
 from agrivibe.config import Settings
@@ -28,7 +31,7 @@ from agrivibe.core.guardrails import (
 from agrivibe.core.llm import create_chat_model
 from agrivibe.core.toolcache import ToolCache
 from agrivibe.service.chatting import ChatService
-from tests.fakes import FakeVectorStore, load_fake_fieldsat
+from tests.fakes import FakeVectorStore, load_fake_fieldsat, load_fake_market
 
 GOLDEN = Path(__file__).parent / "golden.jsonl"
 MAX_STEPS = 10  # orchestrator tool calls in one turn
@@ -43,6 +46,7 @@ class Item:
     must_not: list[str] = field(default_factory=list)
     must_not_call: list[str] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
+    market_down: bool = False  # Case 1: run this item in a world where the market server is off
 
 
 def load_items(subset: str) -> list[Item]:
@@ -53,8 +57,11 @@ def load_items(subset: str) -> list[Item]:
     return [i for i in items if subset in i.tags or i.id == subset]
 
 
-async def build_service(settings: Settings, use_pinecone: bool) -> ChatService:
-    """The production agent graph with the real model and production guardrails, in the frozen world."""
+async def build_service(settings: Settings, use_pinecone: bool, market_running: bool = True) -> ChatService:
+    """The production agent graph with the real model and production guardrails, in the frozen world.
+
+    market_running=False builds it as the app starts when the market server is off: no Market Agent.
+    """
     model = create_chat_model(settings)
     fieldsat = await load_fake_fieldsat()
     if use_pinecone:
@@ -74,6 +81,7 @@ async def build_service(settings: Settings, use_pinecone: bool) -> ChatService:
         build_farm_context_agent(model, fieldsat, guards, cache),
         build_fieldoracle_agent(model, vector_store, k=settings.search_k),
         build_advisory_agent(model, advisory_guardrails(settings)),
+        build_market_agent(model, await load_fake_market(), guards, cache) if market_running else None,
         checkpointer=InMemorySaver(),
         store=InMemoryStore(),
         guardrails=orchestrator_guardrails(settings, moderate),

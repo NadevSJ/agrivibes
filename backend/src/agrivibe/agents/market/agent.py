@@ -35,13 +35,14 @@ class MarketPrices(AgentMiddleware):
         return {"structured_response": MarketReport(summary=state["messages"][-1].text, prices=prices)}
 
 
-def build_market_agent(model: BaseChatModel, market: McpServer, guardrails=()):
+def build_market_agent(model: BaseChatModel, market: McpServer, guardrails=(), cache=None):
     """Builds the Market Agent: a week's paddy price and the guaranteed price, from market-mcp.
 
     Args:
         model: The chat model that reads the prices and writes the summary.
         market: The market server's tools and instructions. Its prompt ends with the instructions.
         guardrails: Middleware around the tool calls (Lesson 3), such as the tool-output fence.
+        cache: Case 2. A ToolCache, or None. Prices are read-only, so a stored price is safe to reuse.
 
     Returns:
         A compiled agent graph. Run it with `ainvoke`; MCP tools are async. The result holds
@@ -51,6 +52,7 @@ def build_market_agent(model: BaseChatModel, market: McpServer, guardrails=()):
         model,
         tools=pick_tools(market.tools, "get_price", "get_guaranteed_price"),
         system_prompt=market.prompt(SYSTEM_PROMPT),
-        middleware=[*guardrails, MarketPrices()],
+        # Both cases together: the shared cache sits closest to the tool, as in the FieldSat agents.
+        middleware=[*guardrails, MarketPrices(), *([cache] if cache else [])],
         name="market_agent",
     )

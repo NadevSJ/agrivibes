@@ -116,7 +116,7 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat, market: McpServer
     model = create_chat_model(settings)
     # Lesson 3: the guardrails each agent needs (core/guardrails.py). GUARDRAILS=false leaves only the error counter.
     specialist_guards = specialist_guardrails(settings)
-    # Case 2: one cache for both agents' FieldSat calls. Its keys start with the tool name, so they never mix.
+    # Case 2: one cache for every read-only tool call. Its keys start with the tool name, so they never mix.
     cache = ToolCache(settings.tool_cache_ttl_s)
     weather_agent = build_weather_agent(
         model,
@@ -140,12 +140,14 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat, market: McpServer
         model, [*advisory_guardrails(settings), *prompt_tracing(settings, "agrivibe-advisory", ADVISORY_PROMPT)]
     )
     # Case 1: the fifth specialist, if the market server was running when the app started.
+    # Both cases together: it shares the cache, so the same price question does not reach the server twice.
     market_agent = None
     if market is not None:
         market_agent = build_market_agent(
             model,
             market,
             [*specialist_guards, *prompt_tracing(settings, "agrivibe-market", market.prompt(MARKET_PROMPT))],
+            cache,
         )
     # Both live in process memory, so they reset when the app restarts.
     # In production they would be database-backed (Postgres, Redis).
