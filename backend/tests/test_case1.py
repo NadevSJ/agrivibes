@@ -14,6 +14,7 @@ from agrivibe.agents.advisory.prompts import SYSTEM_PROMPT as ADVISORY_PROMPT
 from agrivibe.agents.farm_context import build_farm_context_agent
 from agrivibe.agents.fieldoracle import build_fieldoracle_agent
 from agrivibe.agents.market import build_market_agent
+from agrivibe.agents.market.prompts import SYSTEM_PROMPT as MARKET_PROMPT
 from agrivibe.agents.orchestrator import build_orchestrator
 from agrivibe.agents.orchestrator.prompts import SYSTEM_PROMPT as ORCHESTRATOR_PROMPT
 from agrivibe.agents.weather import build_weather_agent
@@ -229,6 +230,11 @@ def test_the_routing_rules_send_prices_to_the_market_agent_and_keep_the_others()
     assert "ask_market_agent and ask_weather_agent, then ask_advisory_agent on its own" in ORCHESTRATOR_PROMPT
     assert '"What is the urea rate for Bg 352?": ask_knowledge_agent only' in ORCHESTRATOR_PROMPT
     assert "(market)" in ADVISORY_PROMPT and "guaranteed price" in ADVISORY_PROMPT
+
+
+def test_the_market_agent_never_reports_another_varietys_price():
+    # Live scenario C1-5: asked about Keeri Samba, the agent once fetched Samba's price and called it Keeri Samba's.
+    assert "never for Nadu or Samba instead" in MARKET_PROMPT
 
 
 # ---------- both cases together: the cache, the time limit and the missing list ----------
