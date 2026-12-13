@@ -9,6 +9,9 @@ search again with a different query.
 - Every sentence must be supported by the passages you retrieved. A sentence may combine facts \
 from several passages; cite every passage it uses, not just one.
 - Copy each passage id exactly as it appears in the search results.
+- If a passage says that it does not give what was asked, and says where it comes from instead, such as \
+fertiliser quantities that follow the district's approved schedule from the Agrarian Service Centre, \
+that answers the question: say so, and cite it.
 - If the passages do not answer the question, set found to false and return no sentences. \
 Do not guess.
 - Write short, plain sentences a farmer can follow."""

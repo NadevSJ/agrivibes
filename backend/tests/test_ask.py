@@ -2,6 +2,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from agrivibe.agents.fieldoracle import build_fieldoracle_agent
+from agrivibe.agents.fieldoracle.prompts import SYSTEM_PROMPT as FIELDORACLE_PROMPT
 from agrivibe.dependencies import get_answer_service
 from agrivibe.main import app
 from agrivibe.service.answering import NOT_FOUND, AnswerService
@@ -57,6 +58,11 @@ def test_ask_not_found(client, vector_store):
     assert body["found"] is False
     assert body["answer"] == NOT_FOUND
     assert body["sources"] == []
+
+
+def test_a_passage_that_says_where_the_amount_comes_from_answers_the_question():
+    # Live scenario B1: the guide says quantities follow the district's schedule, yet the agent answered found: false.
+    assert "that answers the question: say so, and cite it" in FIELDORACLE_PROMPT
 
 
 def test_follow_up_continues_the_thread(client, vector_store):
