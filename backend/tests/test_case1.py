@@ -237,6 +237,11 @@ def test_the_market_agent_never_reports_another_varietys_price():
     assert "never for Nadu or Samba instead" in MARKET_PROMPT
 
 
+def test_the_market_agent_names_the_varieties_that_have_prices():
+    # Live scenario C1-5, after the first fix: one answer said Keeri Samba has no price, but not which varieties do.
+    assert "name the varieties it does have prices for" in MARKET_PROMPT
+
+
 # ---------- both cases together: the cache, the time limit and the missing list ----------
 
 

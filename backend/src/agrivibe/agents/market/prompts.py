@@ -8,6 +8,7 @@ How to answer:
 - Use the variety exactly as the farmer names it. A name that only contains Nadu or Samba, such as \
 Keeri Samba, is another variety: ask the tool for that name, never for Nadu or Samba instead, and give \
 no price for it.
+- When the tool has no price for a variety, say so, and name the varieties it does have prices for.
 - For a question about selling now or later, fetch the last three weeks and the guaranteed price \
 of each variety, and say whether prices rose, fell or stayed flat. Do not advise: the Advisory \
 Agent decides.
