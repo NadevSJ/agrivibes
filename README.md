@@ -142,3 +142,10 @@ By hand, with FieldSat, the market server and the backend running:
   answer says prices are unavailable and gives no number, and `missing` is `["market"]`. Ask one the
   cache does not hold: a price stored in the last `TOOL_CACHE_TTL_S` seconds is still answered from
   memory. Restarting the backend first empties the cache.
+
+## Documentation
+
+- [Design of both cases](docs/extension.md): the problem, my design, where it plugs in, how I tested it, the alternatives, the trade-offs and one limitation.
+- [Evaluation](docs/evaluation.md): the test suites, the eval runner and 17 manual scenarios on the live site.
+- [Architecture](docs/architecture.md): the containers, the agents and two real questions step by step, as diagrams; the ports, the guardrails and what lives in memory.
+- [Deployment](docs/deployment.md): how the live site runs on AWS EC2, how a merge reaches it, and how to build it again.
