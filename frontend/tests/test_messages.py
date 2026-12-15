@@ -93,3 +93,31 @@ def test_a_market_server_that_is_down_is_named_in_the_trace():
 
     assert parent["metadata"]["log"] == "No data from Market"
     assert market["metadata"]["log"] == "No data"
+
+
+def test_an_advisory_agent_that_failed_is_named_in_the_trace():
+    # Case 2: the backend leaves an "advisory" finding only when the Advisory Agent failed or timed out.
+    stopped = "This agent did not answer within 45 seconds, so it was stopped."
+    turn = Turn(message="Should I spray this week?", answer="Not available for this answer: the final recommendation.",
+                tools_called=["ask_weather_agent", "ask_advisory_agent"],
+                findings={"weather": Finding(summary="A dry week.", data={"rainfall_last_7_days_mm": 2.0}),
+                          "advisory": Finding(summary=stopped, data={})})
+
+    parent, weather, advisory = messages.trace(turn, 0)
+
+    assert parent["metadata"]["title"] == "Worked with 2 agents"
+    assert parent["metadata"]["log"] == "No data from Advisory"
+    assert weather["metadata"]["log"] == "Done"
+    assert advisory["metadata"]["title"] == "Advisory agent"
+    assert advisory["metadata"]["log"] == "No data"
+    assert advisory["content"] == stopped
+
+
+def test_an_advisory_agent_that_worked_points_to_the_answer():
+    turn = Turn(message="Should I spray this week?", answer="Wait until Friday.", tools_called=["ask_advisory_agent"])
+
+    parent, advisory = messages.trace(turn, 0)
+
+    assert parent["metadata"]["log"] == ""
+    assert advisory["content"] == "Weighed the evidence into the answer below."
+    assert "log" not in advisory["metadata"]

@@ -17,7 +17,7 @@ def trace(turn: Turn, n: int) -> list[dict]:
     """The tools the orchestrator called, in order: one thought, with a nested thought per step."""
     if not turn.tools_called:
         return []
-    agents = sum(1 for name in turn.tools_called if name in FINDING_OF or name == "ask_advisory_agent")
+    agents = sum(1 for name in turn.tools_called if name in FINDING_OF)
     missing = [FINDING_TITLES.get(name, name) for name, finding in turn.findings.items() if not finding.ok]
     parent = f"turn-{n}"
     title = f"Worked with {agents} agent{'s' if agents != 1 else ''}" if agents else "Checked your fields"
