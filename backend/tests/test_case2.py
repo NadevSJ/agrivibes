@@ -341,6 +341,11 @@ def test_without_satellite_data_the_advice_says_to_check_the_field_first():
     assert "check the field itself before relying on this advice" in ADVISORY_PROMPT
 
 
+def test_without_farm_context_evidence_the_advice_says_nothing_about_satellite_data():
+    # Full eval run after #27: sell-or-wait answers, which never ask for satellite data, said it was missing.
+    assert "If there is no farm_context evidence at all, the question did not need it" in ADVISORY_PROMPT
+
+
 def test_fieldsat_stopped_before_the_fields_are_looked_up_does_not_fail_the_turn(client, vector_store):
     models = {name: ScriptedChatModel(replies=[]) for name in ["weather", "farm_context", "knowledge", "advisory"]}
     fieldsat = asyncio.run(load_fake_fieldsat())
