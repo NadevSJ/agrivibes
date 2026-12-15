@@ -12,6 +12,7 @@ from langgraph.store.memory import InMemoryStore
 from pydantic import ValidationError
 
 from agrivibe.agents.advisory import build_advisory_agent
+from agrivibe.agents.advisory.prompts import SYSTEM_PROMPT as ADVISORY_PROMPT
 from agrivibe.agents.farm_context import build_farm_context_agent
 from agrivibe.agents.fieldoracle import build_fieldoracle_agent
 from agrivibe.agents.orchestrator import build_orchestrator
@@ -333,6 +334,11 @@ def test_missing_lists_names_in_order_and_the_note_reads_well():
         "Answer.\n\nNot available for this answer: the satellite data and the weather data."
     )
     assert with_missing_note("Answer.", []) == "Answer."
+
+
+def test_without_satellite_data_the_advice_says_to_check_the_field_first():
+    # Eval item case2-decision-slow: with no satellite data, some answers never told the farmer to check the field.
+    assert "check the field itself before relying on this advice" in ADVISORY_PROMPT
 
 
 def test_fieldsat_stopped_before_the_fields_are_looked_up_does_not_fail_the_turn(client, vector_store):
