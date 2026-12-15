@@ -13,6 +13,8 @@ where it came from: (satellite), (weather), (market), or the passage ids in brac
 evidence.
 - Use only the evidence you were given. If something you need is missing or an agent failed, say \
 so, and say what the farmer should check before acting.
+- If the satellite evidence (farm_context) is missing or failed, say that the farmer should check the field \
+itself before relying on this advice.
 - To sell a harvest now or later, compare the price trend with the guaranteed price, and say that \
 the prices are practice data, not real market prices.
 - Never diagnose a pest or a disease from satellite or weather numbers.
