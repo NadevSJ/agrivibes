@@ -149,3 +149,4 @@ By hand, with FieldSat, the market server and the backend running:
 - [Evaluation](docs/evaluation.md): the test suites, the eval runner and 17 manual scenarios on the live site.
 - [Architecture](docs/architecture.md): the containers, the agents and two real questions step by step, as diagrams; the ports, the guardrails and what lives in memory.
 - [Deployment](docs/deployment.md): how the live site runs on AWS EC2, how a merge reaches it, and how to build it again.
+- [Demo video](https://youtu.be/CVl4KEMh4Po): both cases live in 7 minutes 40 seconds, unlisted on YouTube: every acceptance example, two failures and a Langfuse trace; the slow field runs on my laptop, in FieldSat's demo mode.
